@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
 import * as g from '../docs/game.js';
 
 const make = (over = {}) => g.newGame({ title: 'T', beers: ['Mug', 'A&W', 'Barq’s'], rating: true, ...over }, 'BCDF', 't');
@@ -92,4 +93,13 @@ test('favorite averages only the ratings given', () => {
   say(game, 'Ann', [], [4, 5, 0]);
   say(game, 'Bob', [], [4, 1, 0]);
   assert.deepEqual(g.favorite(game), { score: 4, brands: ['Mug'] });
+});
+
+test('each page checks every file it loads for updates', async () => {
+  const docs = new URL('../docs/', import.meta.url);
+  const scripts = (await readdir(docs)).filter((f) => f.endsWith('.js'));
+  for (const [page, other] of [['index.html', 'host.js'], ['host.html', 'phone.js']]) {
+    const list = (await readFile(new URL(page, docs), 'utf8')).match(/const files = \[(.*)\]/)[1];
+    for (const file of [...scripts.filter((f) => f !== other), 'style.css']) assert.ok(list.includes(`'${file}'`), `${page} is missing ${file}`);
+  }
 });

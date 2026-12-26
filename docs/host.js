@@ -1,5 +1,5 @@
 import * as rules from './game.js';
-import { Host, randomCode, randomId, signalParam } from './net.js';
+import { Host, PROTOCOL, randomCode, randomId, signalParam } from './net.js';
 import { h, cap, playerCap, listNames, cupScreen, finalScreen, store, keepAwake } from './ui.js';
 import qrcode from './vendor/qrcode.mjs';
 
@@ -47,6 +47,7 @@ function openRoom() {
 
 function receive(link, msg) {
   if (msg.type === 'join' && typeof msg.id === 'string') {
+    if ((msg.protocol ?? 1) !== PROTOCOL) return link.send({ type: 'outdated', protocol: PROTOCOL });
     const { player, error } = rules.joinGame(game, msg, (id) => online.has(id));
     if (error) return link.send({ type: 'sorry', error });
     const old = online.get(player.id);
@@ -152,11 +153,17 @@ function editNames() {
   editor.el, error,
   h('div.row', null, cancel(), h('button.primary', null, 'Save root beers')));
 
-  dialog.replaceChildren(
-    h('h2', null, 'Edit root beers'),
-    h('p', null, 'This shows which root beer is in which cup. Ask the tasters to look away first.'),
-    h('div.row', null, cancel(),
-      h('button.primary', { type: 'button', onclick: () => dialog.replaceChildren(h('h2', null, 'Edit root beers'), form) }, 'Show the answers')));
+  const open = () => dialog.replaceChildren(h('h2', null, 'Edit root beers'), form);
+  if (game.display) {
+    // Everyone can see this screen, so check before putting the answers on it.
+    dialog.replaceChildren(
+      h('h2', null, 'Edit root beers'),
+      h('p', null, 'This shows which root beer is in which cup. Ask the tasters to look away first.'),
+      h('div.row', null, cancel(),
+        h('button.primary', { type: 'button', onclick: open }, 'Show the answers')));
+  } else {
+    open();
+  }
   dialog.showModal();
 }
 
@@ -250,7 +257,7 @@ function lobby() {
         h('p.big', null, 'and enter'),
         h('p.code', null, net?.everOpen ? game.code : '····'),
         game.display ? null : shareButton())),
-    game.display ? null : h('p.hint', null, 'Keep this page open while you play. If this phone locks, the game pauses until you come back.'),
+    game.display ? null : h('p.hint', null, 'Keep this page open while people join and play. If you lock this phone or switch apps, even to send the link, the game pauses until you come back.'),
     h('section', null,
       h('h2', null, game.players.length ? `${game.players.length} at the table` : 'Waiting for the first taster'),
       h('ul.people', null, game.players.map((p) =>

@@ -12,6 +12,12 @@
   <main id="app"></main>
   <noscript>This game needs JavaScript turned on.</noscript>
   <script src="vendor/peerjs.min.js"></script>
-  <script type="module" src="phone.js"></script>
+  <script type="module">
+    // GitHub Pages lets browsers reuse files for 10 minutes, so just after an update a phone could mix
+    // old and new ones and fail to connect. Check every file with the server before starting.
+    const files = ['phone.js', 'net.js', 'game.js', 'ui.js', 'style.css'];
+    await Promise.allSettled(files.map((file) => fetch(file, { cache: 'no-cache', signal: AbortSignal.timeout?.(5000) }).then((r) => r.blob())));
+    await import('./phone.js');
+  </script>
 </body>
 </html>

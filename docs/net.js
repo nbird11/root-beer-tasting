@@ -1,7 +1,10 @@
 // Phone <-> host connections over WebRTC. PeerJS's free service only introduces the devices;
 // answers then go straight to the host's device.
 
-const PREFIX = 'rootbeer-tasting-v3-';
+// Raise this when the messages between host and phone change, so an outdated page can say so.
+export const PROTOCOL = 1;
+
+const PREFIX = 'rootbeer-tasting-v3-'; // keep this fixed: pages with different prefixes can't see each other
 const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'; // no vowels, so codes never spell words
 const PING_MS = 4000;
 const DEAD_MS = 13000;
@@ -117,7 +120,9 @@ export class Host {
   }
 }
 
-/** Runs on a phone. Keeps trying until stop() is called. onStatus: connecting | open | missing | lost. */
+/** Runs on a phone. Keeps trying until stop() is called. onStatus: connecting | open, or why it failed:
+ * offline: no join service. missing: no such room. asleep: the host never answered.
+ * blocked: the host answered but no direct connection could be made. lost: a working connection dropped. */
 export class Phone {
   constructor({ code, onStatus, onMessage }) {
     Object.assign(this, { code, onStatus, onMessage });
@@ -147,13 +152,20 @@ export class Phone {
     };
 
     const peer = (this.peer = new Peer(peerOptions()));
-    this.deadline = setTimeout(() => fail('lost'), CONNECT_MS);
-    peer.on('error', (err) => fail(err.type === 'peer-unavailable' ? 'missing' : 'lost'));
+    let connected = false;
+    const reason = () => {
+      if (connected) return 'lost';
+      if (!this.conn) return 'offline';
+      return this.conn.peerConnection?.remoteDescription ? 'blocked' : 'asleep';
+    };
+    this.deadline = setTimeout(() => fail(reason()), CONNECT_MS);
+    peer.on('error', (err) => fail(err.type === 'peer-unavailable' ? 'missing' : reason()));
     peer.on('open', () => {
       if (!live()) return;
       const conn = (this.conn = peer.connect(PREFIX + this.code, { reliable: true, serialization: 'json' }));
       conn.on('open', () => {
         if (!live()) return;
+        connected = true;
         clearTimeout(this.deadline);
         this.retry = 1000;
         this.seen = Date.now();
@@ -168,8 +180,8 @@ export class Phone {
         this.seen = Date.now();
         if (msg?.type !== 'pong') this.onMessage(msg);
       });
-      conn.on('close', () => fail('lost'));
-      conn.on('error', () => fail('lost'));
+      conn.on('close', () => fail(reason()));
+      conn.on('error', () => fail(reason()));
     });
   }
 

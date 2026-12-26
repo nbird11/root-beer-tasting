@@ -1,5 +1,5 @@
 import { MAX_RATING } from './game.js';
-import { Phone, randomId } from './net.js';
+import { Phone, PROTOCOL, randomId } from './net.js';
 import { h, cap, mug, ordinal, cupScreen, finalScreen, store, keepAwake } from './ui.js';
 
 const SEAT = 'rootbeer-seat-v2'; // { code, id, name, unsent: { seq, sheet } or null }
@@ -9,6 +9,7 @@ const params = new URLSearchParams(location.search);
 let seat = store.get(SEAT);
 let net = null;
 let status = 'connecting';
+let problem = null; // why the last attempt failed, shown until one works
 let view = null; // last state from the host
 let sheet = null; // this player's answers: { matches, ratings }
 let seq = 0;
@@ -20,12 +21,15 @@ const saveSeat = () => store.set(SEAT, seat);
 function connect() {
   net?.stop();
   status = 'connecting';
+  problem = null;
   net = new Phone({
     code: seat.code,
     onStatus(s) {
       status = s;
+      if (s === 'open') problem = null;
+      else if (s !== 'connecting') problem = s;
       if (s === 'open') {
-        net.send({ type: 'join', id: seat.id, name: seat.name });
+        net.send({ type: 'join', id: seat.id, name: seat.name, protocol: PROTOCOL });
         // Send anything changed while disconnected.
         if (seat.unsent) net.send({ type: 'sheet', ...seat.unsent });
       }
@@ -49,6 +53,9 @@ function leave(message) {
 
 function receive(msg) {
   if (msg.type === 'sorry') return leave(msg.error);
+  if (msg.type === 'outdated') {
+    return leave(msg.protocol > PROTOCOL ? 'This page is out of date. Refresh it, then join again.' : 'The host’s page is out of date. Ask them to refresh it, then join again.');
+  }
   if (msg.type === 'removed') return leave('The host removed you from this game.');
   if (msg.type === 'saved') {
     if (seat.unsent?.seq === msg.seq) {
@@ -103,13 +110,20 @@ function renderJoin({ code = '', name = '', message = '' } = {}) {
   (code ? nameInput : codeInput).focus();
 }
 
+const PROBLEMS = {
+  offline: 'This phone can’t reach the join service. Check its internet connection.',
+  missing: () => `No game is open with the code ${seat.code}. Check the code, and ask the host to keep their game page open.`,
+  asleep: 'The host isn’t answering. Ask them to unlock their device and go back to the game page.',
+  blocked: 'Found the host, but this network won’t let the two devices connect. Put both on the same Wi-Fi, not a guest network, and turn off any VPN.',
+  lost: 'Lost the connection to the host. Ask them to keep their game page open.',
+};
+const explain = () => {
+  const text = PROBLEMS[problem];
+  return `${typeof text === 'function' ? text() : text} Trying again.`;
+};
+
 function renderConnecting() {
-  const text = {
-    connecting: 'Connecting to the host…',
-    open: 'Taking your seat…',
-    missing: `No game is open with the code ${seat.code}. Check the code with the host. This phone keeps trying.`,
-    lost: 'Can’t reach the host yet. Check that both devices are awake and on the same Wi-Fi. Trying again.',
-  }[status];
+  const text = problem ? explain() : status === 'open' ? 'Taking your seat…' : 'Connecting to the host…';
   app.replaceChildren(
     h('header.foam', null, h('h1', null, 'Root Beer Tasting')),
     h('div.panel', null,
@@ -124,7 +138,7 @@ function drawStatus() {
   if (!bar) return;
   bar.textContent = status === 'open' ? '' : seat.unsent
     ? 'Reconnecting. Your answers are saved here and will send themselves.'
-    : 'Reconnecting to the host…';
+    : problem ? explain() : 'Reconnecting to the host…';
   bar.hidden = !bar.textContent;
 }
 
