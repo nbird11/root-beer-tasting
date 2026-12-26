@@ -115,6 +115,8 @@ dialog h2 { margin-bottom: 0.5rem; }
 .names li { display: flex; align-items: center; gap: 0.75rem; }
 .names input { flex: 1; min-width: 0; }
 .check { display: flex !important; gap: 0.7rem; align-items: center; margin-top: 1.5rem !important; }
+.check small { display: block; color: #e3c3a6; font-weight: 500; }
+.hint { text-align: center; color: #e3c3a6; }
 .check input { width: 1.4rem; height: 1.4rem; accent-color: var(--mint); flex: none; }
 
 .join { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 1.5rem clamp(1.5rem, 5vw, 5rem); }
@@ -145,6 +147,14 @@ dialog h2 { margin-bottom: 0.5rem; }
 .reveal > :not(.confetti) { position: relative; z-index: 1; }
 .place { font-size: clamp(1.6rem, 2.8vw, 3.25rem); color: var(--amber); }
 .winner .place { color: var(--mint); }
+/* On a phone, .panel is not a column, so space its parts here. */
+.phone .reveal { display: grid; gap: 1.5rem; }
+.phone .reveal .pour { flex-direction: row; align-items: center; }
+.phone .reveal .pour .cap { --size: 5.5rem; }
+.phone .answers div { grid-template-columns: 6.5em 1fr; }
+.phone .scores { columns: auto; }
+.verdict { color: #ffb8a6; font-weight: 700; }
+.verdict.right { color: var(--mint); }
 .enter { animation: rise 0.7s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
 .giant { font-size: clamp(2.6rem, 7vw, 8rem); overflow-wrap: anywhere; }
 .answers { display: grid; gap: 0.6rem; }
@@ -153,9 +163,9 @@ dialog h2 { margin-bottom: 0.5rem; }
 .answers dd { position: relative; padding: 0.35em 0.8em; border-radius: 0.5rem; background: var(--brew-deep); overflow: hidden; }
 .answers dd span { position: relative; }
 .answers .fill { position: absolute; inset: 0 auto 0 0; background: var(--line); }
-.answers .right .fill { background: var(--mint); }
+.answers .right .fill { background: #2b7a5f; }
 .answers .right dt { color: var(--mint); }
-.answers .right dd span:last-child { color: var(--brew-deep); font-weight: 700; }
+.answers .right dd span:last-child { font-weight: 700; }
 .scores { columns: 20em auto; column-gap: 4rem; }
 .scores li { display: flex; align-items: center; gap: 0.8rem; padding: 0.35rem 0; break-inside: avoid; font-size: 1.1em; }
 .scores li > span:first-child { width: 2.4em; }
@@ -210,6 +220,13 @@ dialog h2 { margin-bottom: 0.5rem; }
   .enter { animation: none; }
 }
 @media (max-width: 44rem) {
-  .host .foam { flex-wrap: wrap; }
-  .pour { flex-direction: column; align-items: flex-start; }
+  .host .foam { flex-wrap: nowrap; gap: 0.75rem; }
+  .host .foam h1 { font-size: 1.3em; }
+  .room span { display: none; }
+  .host .answers div { grid-template-columns: 6.5em 1fr; }
+  .host footer .primary { flex: 1 0 100%; order: -1; }
+  .host .join { text-align: center; }
+  .host .qr { width: min(38vh, 60vw); }
+  .host .pour .cap { --size: 5.5rem; }
+  .people .cap { --size: 2.9em; }
 }

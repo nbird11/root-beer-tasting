@@ -1,6 +1,6 @@
 import * as rules from './game.js';
 import { Host, randomCode, randomId, signalParam } from './net.js';
-import { h, cap, playerCap, ordinal, listNames, store, keepAwake } from './ui.js';
+import { h, cap, playerCap, listNames, cupScreen, finalScreen, store, keepAwake } from './ui.js';
 import qrcode from './vendor/qrcode.mjs';
 
 const SAVE = 'rootbeer-host-v2';
@@ -8,6 +8,7 @@ const app = document.getElementById('app');
 const dialog = document.getElementById('dialog');
 
 let game = store.get(SAVE);
+if (game) game.display ??= true; // saved before phones-only games existed
 let net = null;
 let netStatus = 'connecting';
 let saveFailed = false;
@@ -165,6 +166,7 @@ function setup(previous) {
   const title = h('input', { id: 'title', type: 'text', maxLength: 60, value: previous?.title || 'Root Beer Tasting' });
   const editor = nameList(previous?.beers || ['', '', '', '']);
   const rating = h('input', { type: 'checkbox', checked: previous?.rating || false });
+  const display = h('input', { type: 'checkbox', checked: previous?.display || false });
   const error = h('p.error', { role: 'alert' });
 
   app.replaceChildren(
@@ -174,7 +176,7 @@ function setup(previous) {
       const beers = editor.values();
       error.textContent = rules.checkBeers(beers) || '';
       if (error.textContent) return;
-      game = rules.newGame({ title: title.value, beers, rating: rating.checked }, randomCode(), randomId());
+      game = rules.newGame({ title: title.value, beers, rating: rating.checked, display: display.checked }, randomCode(), randomId());
       save();
       openRoom();
       render();
@@ -187,6 +189,7 @@ function setup(previous) {
       h('h2', null, 'The game'),
       h('label', { htmlFor: 'title' }, 'Name of the tasting'), title,
       h('label.check', null, rating, h('span', null, 'Also rate each root beer to pick a family favorite')),
+      h('label.check', null, display, h('span', null, 'Show this screen on a TV', h('small', null, 'Leave this off to run the game from your phone. Everyone sees the results on their own.'))),
       error,
       h('button.primary', null, 'Open the room'))));
 }
@@ -216,12 +219,26 @@ function notice() {
   if (saveFailed) return 'This browser isn’t saving the game, so don’t close or refresh this page.';
   if (netStatus === 'offline') return online.size
     ? 'Can’t reach the join service. Connected phones still work, but new ones can’t join yet. Trying again.'
-    : 'Can’t reach the join service. Check this computer’s internet connection. Trying again.';
+    : 'Can’t reach the join service. Check this device’s internet connection. Trying again.';
   if (game.phase === 'lobby' && ['localhost', '127.0.0.1', ''].includes(location.hostname)) return 'Phones can’t open this address. Use the published site to play for real.';
   return null;
 }
 
 const playerIndex = (p) => game.players.indexOf(p);
+
+function shareButton() {
+  const button = h('button.quiet', { type: 'button', async onclick() {
+    const url = joinUrl();
+    if (navigator.share) return navigator.share({ title: game.title, url }).catch(() => {});
+    try {
+      await navigator.clipboard.writeText(url);
+      button.textContent = 'Link copied';
+    } catch {
+      button.textContent = url;
+    }
+  } }, navigator.share ? 'Share the link' : 'Copy the link');
+  return button;
+}
 
 function lobby() {
   return h('main.lobby', null,
@@ -231,7 +248,9 @@ function lobby() {
         h('p.big', null, 'Scan to join, or go to'),
         h('p.address', null, siteAddress()),
         h('p.big', null, 'and enter'),
-        h('p.code', null, net?.everOpen ? game.code : '····'))),
+        h('p.code', null, net?.everOpen ? game.code : '····'),
+        game.display ? null : shareButton())),
+    game.display ? null : h('p.hint', null, 'Keep this page open while you play. If this phone locks, the game pauses until you come back.'),
     h('section', null,
       h('h2', null, game.players.length ? `${game.players.length} at the table` : 'Waiting for the first taster'),
       h('ul.people', null, game.players.map((p) =>
@@ -260,8 +279,8 @@ function tasting() {
   return h('main.tasting', null,
     h('div.intro', null,
       h('ul.flight', { 'aria-label': `Cups 1 to ${cups}` }, game.beers.map((_, i) => h('li', null, cap(i + 1, 'cherry')))),
-      h('h2.huge', null, 'Which root beer is in which cup?'),
-      h('p.big', null, 'Taste each one and match its number to a brand on your phone.'),
+      h('h2.huge', null, game.display ? 'Which root beer is in which cup?' : 'Everyone is tasting'),
+      h('p.big', null, game.display ? 'Taste each one and match its number to a brand on your phone.' : 'Start the reveal when they’re ready. It shows on every phone.'),
       h('p.big', { 'aria-live': 'polite' }, done === game.players.length ? 'Everyone has matched every cup.' : `${done} of ${game.players.length} finished`)),
     h('ul.people', null, game.players.map((p) => {
       const n = rules.matchedCount(p);
@@ -275,44 +294,15 @@ function tasting() {
 }
 
 function reveal() {
-  const cup = game.revealed - 1;
-  const answers = rules.cupAnswers(game, cup);
-  const right = answers.find((a) => a.right);
   const last = game.revealed === game.beers.length;
   return h('main.reveal', null,
-    h('div.pour.enter', null,
-      cap(cup + 1, 'cherry'),
-      h('div', null,
-        h('p.big', null, `Cup ${cup + 1} is`),
-        h('h2.giant', null, game.beers[cup]),
-        h('p.big', null, right ? `${listNames(right.names)} got it.` : 'Nobody got it.'))),
-    h('dl.answers', null, answers.map((a) =>
-      h(`div${a.right ? '.right' : ''}`, null,
-        h('dt', null, a.brand),
-        h('dd', null, h('span.fill', { style: `width:${(a.names.length / game.players.length) * 100}%` }), h('span', null, a.names.join(', ')))))),
-    cup > 0 ? h('ol.shelf', null, game.beers.slice(0, cup).map((brand, i) =>
-      h('li', null, cap(i + 1, 'amber'), h('span', null, brand)))) : null,
-    h('footer', null, h('button.primary', { id: 'next', type: 'button', onclick: next }, last ? 'Show the winner' : `Reveal cup ${cup + 2}`)));
+    cupScreen(rules.cupReveal(game)),
+    h('footer', null, h('button.primary', { id: 'next', type: 'button', onclick: next }, last ? 'Show the winner' : `Reveal cup ${game.revealed + 1}`)));
 }
 
 function finale() {
-  const rows = rules.leaderboard(game);
-  const winners = rows.filter((r) => r.place === 1);
-  const fav = rules.favorite(game);
-  const cups = game.beers.length;
-  // Nobody wins a game that nobody scored in.
-  const won = winners[0].right > 0;
   return h('main.reveal.winner', null,
-    won ? h('div.confetti', { 'aria-hidden': 'true' }, Array.from({ length: 22 }, (_, i) =>
-      h('i', { style: `left:${(i * 37) % 100}%;animation-delay:${(i % 11) * 0.16}s;--size:${28 + (i % 4) * 12}px` }, cap('', ['cherry', 'mint', 'amber'][i % 3])))) : null,
-    h('div.enter', null,
-      h('p.place', null, won ? (winners.length > 1 ? 'It’s a tie' : 'Root beer champion') : 'The root beers win'),
-      h('h2.giant', null, won ? listNames(winners.map((w) => w.name)) : 'Nobody matched a cup'),
-      won ? h('p.big', null, `${winners[0].right} of ${cups} matched`) : null),
-    h('ol.scores', null, rows.map((r) =>
-      h('li', null, h('span', null, ordinal(r.place)), playerCap(r.name, game.players.findIndex((p) => p.id === r.id)), h('span.name', null, r.name), h('b', null, `${r.right}/${cups}`)))),
-    fav ? h('p.big', null, 'Family favorite: ', h('b', null, listNames(fav.brands)), ` with ${fav.score.toFixed(1)} out of ${rules.MAX_RATING}`) : null,
-    h('ol.shelf', null, game.beers.map((brand, i) => h('li', null, cap(i + 1, 'amber'), h('span', null, brand)))),
+    finalScreen(rules.finalResults(game)),
     h('footer', null, h('button.primary', { type: 'button', onclick: () => ask({
       title: 'Start a new tasting?',
       body: 'These results will be cleared from this screen.',
@@ -333,7 +323,7 @@ function render() {
   app.replaceChildren(
     h('header.foam', null,
       h('h1', null, game.title),
-      game.phase === 'lobby' ? null : h('p.room', null, `Join at ${siteAddress()} `, h('b', null, game.code)),
+      ['lobby', 'done'].includes(game.phase) ? null : h('p.room', null, h('span', null, `Join at ${siteAddress()} `), h('b', null, game.code)),
       game.phase === 'done' ? null : h('button.quiet', { type: 'button', onclick: () => ask({
         title: 'End this tasting?',
         body: 'Every answer so far will be deleted.',

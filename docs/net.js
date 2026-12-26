@@ -1,7 +1,7 @@
 // Phone <-> host connections over WebRTC. PeerJS's free service only introduces the devices;
-// ratings then go straight to the host's screen.
+// answers then go straight to the host's device.
 
-const PREFIX = 'rootbeer-tasting-v2-';
+const PREFIX = 'rootbeer-tasting-v3-';
 const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'; // no vowels, so codes never spell words
 const PING_MS = 4000;
 const DEAD_MS = 13000;
@@ -20,14 +20,17 @@ function peerOptions(extra = {}) {
   return { host, port: Number(port) || 443, path: '/', secure: location.protocol === 'https:', ...extra };
 }
 
-/** Runs on the big screen. Callbacks: onStatus(status), onMessage(link, msg), onClose(link). */
+/** Runs on the host's device. Callbacks: onStatus(status), onMessage(link, msg), onClose(link). */
 export class Host {
   constructor({ code, token, onStatus, onMessage, onClose, onCodeTaken }) {
     Object.assign(this, { code, token, onStatus, onMessage, onClose, onCodeTaken });
     this.links = new Set();
     this.retry = 1000;
     this.everOpen = false;
+    this.swept = Date.now();
     this.sweeper = setInterval(() => this.sweep(), PING_MS);
+    this.wake = () => document.visibilityState === 'visible' && this.sweep();
+    document.addEventListener('visibilitychange', this.wake);
     this.open();
   }
 
@@ -88,6 +91,16 @@ export class Host {
   }
 
   sweep() {
+    const asleep = Date.now() - this.swept > PING_MS * 2.5;
+    this.swept = Date.now();
+    if (asleep) {
+      // This device was locked. Give phones a chance to answer before dropping them, and sign in
+      // to the introduction service again because that connection has probably gone stale.
+      for (const link of this.links) link.seen = Date.now();
+      this.retry = 250;
+      if (this.peer.open) this.peer.disconnect();
+      return;
+    }
     for (const link of [...this.links]) {
       if (Date.now() - link.seen < DEAD_MS) continue;
       link.close();
@@ -99,6 +112,7 @@ export class Host {
     this.stopped = true;
     clearTimeout(this.timer);
     clearInterval(this.sweeper);
+    document.removeEventListener('visibilitychange', this.wake);
     this.peer.destroy();
   }
 }
@@ -129,7 +143,7 @@ export class Phone {
       this.teardown();
       this.onStatus(status);
       this.timer = setTimeout(() => this.connect(), this.retry);
-      this.retry = Math.min(this.retry * 1.6, 8000);
+      this.retry = Math.min(this.retry * 1.6, 4000);
     };
 
     const peer = (this.peer = new Peer(peerOptions()));

@@ -56,6 +56,46 @@ export const ordinal = (n) => {
 
 export const listNames = (names) => new Intl.ListFormat('en', { type: 'conjunction' }).format(names);
 
+const shelf = (brands) => brands.length
+  ? h('ol.shelf', null, brands.map((brand, i) => h('li', null, cap(i + 1, 'amber'), h('span', null, brand))))
+  : null;
+
+/** One revealed cup: the brand, then who guessed what. `extra` goes under the headline. */
+export function cupScreen({ cup, brand, answers, players, before }, extra) {
+  const right = answers.find((a) => a.right);
+  return [
+    h('div.pour.enter', null,
+      cap(cup + 1, 'cherry'),
+      h('div', null,
+        h('p.big', null, `Cup ${cup + 1} is`),
+        h('h2.giant', null, brand),
+        extra || h('p.big', null, right ? `${listNames(right.names)} got it.` : 'Nobody got it.'))),
+    h('dl.answers', null, answers.map((a) =>
+      h(`div${a.right ? '.right' : ''}`, null,
+        h('dt', null, a.brand),
+        h('dd', null, h('span.fill', { style: `width:${(a.names.length / players) * 100}%` }), h('span', null, a.names.join(', ')))))),
+    shelf(before),
+  ];
+}
+
+/** The champion and the full ranking. `extra` goes after the ranking, in place of the answer key. */
+export function finalScreen({ rows, favorite, beers }, extra) {
+  const winners = rows.filter((r) => r.place === 1);
+  const won = winners[0].right > 0; // nobody wins a game that nobody scored in
+  return [
+    won ? h('div.confetti', { 'aria-hidden': 'true' }, Array.from({ length: 22 }, (_, i) =>
+      h('i', { style: `left:${(i * 37) % 100}%;animation-delay:${(i % 11) * 0.16}s;--size:${28 + (i % 4) * 12}px` }, cap('', ['cherry', 'mint', 'amber'][i % 3])))) : null,
+    h('div.enter', null,
+      h('p.place', null, won ? (winners.length > 1 ? 'It’s a tie' : 'Root beer champion') : 'The root beers win'),
+      h('h2.giant', null, won ? listNames(winners.map((w) => w.name)) : 'Nobody matched a cup'),
+      won ? h('p.big', null, `${winners[0].right} of ${beers.length} matched`) : null),
+    h('ol.scores', null, rows.map((r) =>
+      h('li', null, h('span', null, ordinal(r.place)), playerCap(r.name, r.seat), h('span.name', null, r.name), h('b', null, `${r.right}/${beers.length}`)))),
+    favorite ? h('p.big', null, 'Family favorite: ', h('b', null, listNames(favorite.brands)), ` with ${favorite.score.toFixed(1)} out of 5`) : null,
+    extra || shelf(beers),
+  ];
+}
+
 export const store = {
   get(key) {
     try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }

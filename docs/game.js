@@ -17,13 +17,14 @@ export function checkBeers(names) {
   return null;
 }
 
-export function newGame({ title, beers, rating }, code, token) {
+export function newGame({ title, beers, rating, display }, code, token) {
   return {
     code,
     token,
     title: clean(title, 60) || 'Root Beer Tasting',
     beers: beers.map((name) => clean(name, 40)), // cup number order: beers[0] is in cup 1
     rating: Boolean(rating),
+    display: Boolean(display), // true when tasters watch the host's screen, such as a TV
     phase: 'lobby', // lobby -> tasting -> reveal -> done
     revealed: 0, // cups revealed so far
     players: [], // { id, name, matches: [brand or ''], ratings: [0 to 5, 0 is none] }
@@ -151,7 +152,28 @@ export function favorite(game) {
   return { score, brands: rated.filter((r) => r.score === score).map((r) => r.brand) };
 }
 
-/** What one phone may know. Which brand is in which cup stays on the host until the reveal is over. */
+/** The cup being revealed, plus the ones before it. */
+export function cupReveal(game) {
+  const cup = game.revealed - 1;
+  return {
+    cup,
+    brand: game.beers[cup],
+    answers: cupAnswers(game, cup),
+    players: game.players.length,
+    before: game.beers.slice(0, cup),
+  };
+}
+
+/** Everything the final screen shows. `seat` is the join order, which picks a player's cap color. */
+export function finalResults(game) {
+  return {
+    rows: leaderboard(game).map(({ id, ...row }) => ({ ...row, seat: game.players.findIndex((p) => p.id === id) })),
+    favorite: favorite(game),
+    beers: game.beers,
+  };
+}
+
+/** What one phone may know. A cup's brand stays on the host until that cup is revealed. */
 export function playerView(game, playerId) {
   const player = game.players.find((p) => p.id === playerId);
   const view = {
@@ -161,12 +183,12 @@ export function playerView(game, playerId) {
     cups: game.beers.length,
     brands: [...game.beers].sort((a, b) => a.localeCompare(b)),
     rating: game.rating,
+    display: game.display,
+    revealed: game.revealed,
     you: { name: player.name, matches: player.matches, ratings: player.ratings },
   };
-  if (game.phase === 'done') {
-    view.answers = game.beers;
-    view.place = leaderboard(game).find((r) => r.id === playerId).place;
-    view.tied = leaderboard(game).filter((r) => r.place === view.place).length > 1;
-  }
+  // With a big screen, phones stay quiet so nobody gets ahead of it.
+  if (game.phase === 'reveal' && !game.display) view.reveal = cupReveal(game);
+  if (game.phase === 'done') view.final = finalResults(game);
   return view;
 }

@@ -49,15 +49,22 @@ test('leaderboard counts correct matches and shares places on ties', () => {
   assert.deepEqual(g.cupAnswers(game, 1).map((a) => [a.brand, a.names, a.right]), [['A&W', ['Bob'], true], ['Barq’s', ['Ann'], false]]);
 });
 
-test('phones never get the cup order before the end', () => {
-  const game = start(make(), 'Ann');
-  while (game.phase !== 'done') {
-    const view = g.playerView(game, 'Ann');
-    assert.equal(view.answers, undefined);
-    assert.deepEqual(view.brands, ['A&W', 'Barq’s', 'Mug']);
+test('phones only learn a cup when it is revealed, and not before the big screen in display mode', () => {
+  for (const display of [false, true]) {
+    const game = start(make({ display }), 'Ann');
+    assert.deepEqual(g.playerView(game, 'Ann').brands, ['A&W', 'Barq’s', 'Mug']);
+    assert.equal(g.playerView(game, 'Ann').reveal, undefined);
     g.advance(game);
+    g.advance(game);
+    const view = g.playerView(game, 'Ann');
+    assert.equal(view.final, undefined);
+    if (display) assert.equal(view.reveal, undefined);
+    else assert.deepEqual([view.reveal.brand, view.reveal.before], ['A&W', ['Mug']]);
+    g.advance(game);
+    g.advance(game);
+    assert.deepEqual(g.playerView(game, 'Ann').final.beers, ['Mug', 'A&W', 'Barq’s']);
+    assert.equal(JSON.stringify(g.finalResults(game)).includes('"id"'), false);
   }
-  assert.deepEqual(g.playerView(game, 'Ann').answers, ['Mug', 'A&W', 'Barq’s']);
 });
 
 test('the reveal shows every cup, then finishes', () => {

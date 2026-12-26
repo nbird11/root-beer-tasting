@@ -1,6 +1,6 @@
 import { MAX_RATING } from './game.js';
 import { Phone, randomId } from './net.js';
-import { h, cap, mug, ordinal, store, keepAwake } from './ui.js';
+import { h, cap, mug, ordinal, cupScreen, finalScreen, store, keepAwake } from './ui.js';
 
 const SEAT = 'rootbeer-seat-v2'; // { code, id, name, unsent: { seq, sheet } or null }
 const app = document.getElementById('app');
@@ -59,7 +59,7 @@ function receive(msg) {
   }
   if (msg.type !== 'state') return;
 
-  const layout = (v) => v && JSON.stringify([v.phase, v.cups, v.brands, v.rating]);
+  const layout = (v) => v && JSON.stringify([v.phase, v.revealed, v.cups, v.brands, v.rating]);
   const changed = layout(view) !== layout(msg);
   view = msg;
   seat.name = msg.you.name;
@@ -99,16 +99,16 @@ function renderJoin({ code = '', name = '', message = '' } = {}) {
     h('label', { htmlFor: 'code' }, 'Room code'), codeInput,
     h('label', { htmlFor: 'name' }, 'Your name'), nameInput,
     h('button.primary', null, 'Join the tasting')),
-    h('p.aside', null, 'Setting up the big screen? ', h('a', { href: `host.html${params.get('signal') ? `?signal=${params.get('signal')}` : ''}` }, 'Host a tasting')));
+    h('p.aside', null, 'Running the game? ', h('a', { href: `host.html${params.get('signal') ? `?signal=${params.get('signal')}` : ''}` }, 'Host a tasting')));
   (code ? nameInput : codeInput).focus();
 }
 
 function renderConnecting() {
   const text = {
-    connecting: 'Connecting to the big screen…',
+    connecting: 'Connecting to the host…',
     open: 'Taking your seat…',
-    missing: `No game is open with the code ${seat.code}. Check the big screen. This phone keeps trying.`,
-    lost: 'Can’t reach the big screen yet. Check that this phone is on the same Wi-Fi. Trying again.',
+    missing: `No game is open with the code ${seat.code}. Check the code with the host. This phone keeps trying.`,
+    lost: 'Can’t reach the host yet. Check that both devices are awake and on the same Wi-Fi. Trying again.',
   }[status];
   app.replaceChildren(
     h('header.foam', null, h('h1', null, 'Root Beer Tasting')),
@@ -124,7 +124,7 @@ function drawStatus() {
   if (!bar) return;
   bar.textContent = status === 'open' ? '' : seat.unsent
     ? 'Reconnecting. Your answers are saved here and will send themselves.'
-    : 'Reconnecting to the big screen…';
+    : 'Reconnecting to the host…';
   bar.hidden = !bar.textContent;
 }
 
@@ -132,7 +132,7 @@ function render() {
   const screens = {
     lobby: () => message(`You’re in, ${view.you.name}`, 'The tasting is about to start. Keep this page open.'),
     tasting: matching,
-    reveal: () => message('Look at the big screen', 'Answers are locked and the reveal has started.'),
+    reveal: () => view.reveal ? revealed() : message('Look at the big screen', 'Answers are locked and the reveal has started.'),
     done: finished,
   };
   app.replaceChildren(
@@ -200,17 +200,27 @@ function ratingRow(cup) {
   return row;
 }
 
+function revealed() {
+  const { cup, brand } = view.reveal;
+  const mine = view.you.matches[cup];
+  const verdict = h(`p.big.verdict${mine === brand ? '.right' : ''}`, null,
+    mine === brand ? 'You got it' : mine ? `You said ${mine}` : 'You left it blank');
+  return h('div.panel.reveal', null, cupScreen(view.reveal, verdict));
+}
+
 function finished() {
-  const { matches } = view.you;
-  const right = matches.filter((m, i) => m === view.answers[i]).length;
-  return h('div.panel', null,
-    h('h2', null, `${view.tied ? 'Tied for ' : ''}${ordinal(view.place)} place`),
-    h('p.big', null, `You matched ${right} of ${view.cups}.`),
-    h('ol.ranking', null, view.answers.map((brand, i) => {
+  const { name, matches } = view.you;
+  const me = view.final.rows.find((r) => r.name === name);
+  const tied = view.final.rows.filter((r) => r.place === me.place).length > 1;
+  const answers = h('section', null,
+    h('h2', null, `You${tied ? ' tied for' : ' came'} ${ordinal(me.place)}`),
+    h('ol.ranking', null, view.final.beers.map((brand, i) => {
       const ok = matches[i] === brand;
       return h('li', null, cap(i + 1, ok ? 'mint' : 'cherry'),
         h('div', null, h('b', null, brand), h('p', null, ok ? 'You got it' : matches[i] ? `You said ${matches[i]}` : 'You left it blank')));
-    })),
+    })));
+  return h('div.panel.reveal.winner', null,
+    finalScreen(view.final, answers),
     h('button.quiet', { type: 'button', onclick: () => leave() }, 'Join another game'));
 }
 
