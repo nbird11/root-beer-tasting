@@ -1,8 +1,8 @@
-import { MAX_SCORE } from './game.js';
+import { MAX_RATING } from './game.js';
 import { Phone, randomId } from './net.js';
 import { h, cap, mug, ordinal, store, keepAwake } from './ui.js';
 
-const SEAT = 'rootbeer-seat'; // { code, id, name, outbox }
+const SEAT = 'rootbeer-seat-v2'; // { code, id, name, unsent: { seq, sheet } or null }
 const app = document.getElementById('app');
 const params = new URLSearchParams(location.search);
 
@@ -10,10 +10,8 @@ let seat = store.get(SEAT);
 let net = null;
 let status = 'connecting';
 let view = null; // last state from the host
-let beer = 0; // root beer being rated
-let editing = false;
-let rejoined = false; // just connected, so unsent ratings need sending
-let drafts = {}; // unsaved choices, by root beer
+let sheet = null; // this player's answers: { matches, ratings }
+let seq = 0;
 
 const saveSeat = () => store.set(SEAT, seat);
 
@@ -27,8 +25,9 @@ function connect() {
     onStatus(s) {
       status = s;
       if (s === 'open') {
-        rejoined = true;
         net.send({ type: 'join', id: seat.id, name: seat.name });
+        // Send anything changed while disconnected.
+        if (seat.unsent) net.send({ type: 'sheet', ...seat.unsent });
       }
       if (view) drawStatus();
       else renderConnecting();
@@ -41,7 +40,7 @@ function leave(message) {
   net?.stop();
   net = null;
   view = null;
-  drafts = {};
+  sheet = null;
   const { code, name } = seat || {};
   seat = null;
   store.remove(SEAT);
@@ -52,37 +51,32 @@ function receive(msg) {
   if (msg.type === 'sorry') return leave(msg.error);
   if (msg.type === 'removed') return leave('The host removed you from this game.');
   if (msg.type === 'saved') {
-    delete seat.outbox[msg.beer];
-    saveSeat();
+    if (seat.unsent?.seq === msg.seq) {
+      seat.unsent = null;
+      saveSeat();
+    }
     return drawStatus();
   }
   if (msg.type !== 'state') return;
 
-  const old = view;
+  const layout = (v) => v && JSON.stringify([v.phase, v.cups, v.brands, v.rating]);
+  const changed = layout(view) !== layout(msg);
   view = msg;
-  if (rejoined) {
-    rejoined = false;
-    for (const [b, ballot] of Object.entries(seat.outbox)) net.send({ type: 'ballot', beer: Number(b), ballot });
-  }
   seat.name = msg.you.name;
   saveSeat();
-
-  const moved = !old || old.phase !== msg.phase || old.current !== msg.current;
-  if (moved && msg.phase === 'tasting') {
-    beer = msg.current;
-    editing = !ballotFor(beer);
-  }
-  if (moved && msg.phase === 'lastcall') {
-    const gap = Array.from({ length: msg.current + 1 }, (_, i) => i).find((i) => !ballotFor(i));
-    beer = gap ?? msg.current;
-    editing = gap !== undefined;
-  }
-  const choicesChanged = old && (old.guessOptions.join() !== msg.guessOptions.join() || old.beerCount !== msg.beerCount);
-  if (moved || choicesChanged) render();
+  // The host's copy wins unless this phone has newer answers on the way.
+  if (changed || !seat.unsent) sheet = structuredClone(seat.unsent?.sheet || { matches: msg.you.matches, ratings: msg.you.ratings });
+  if (changed) render();
   else drawStatus();
 }
 
-const ballotFor = (b) => seat.outbox[b] || view.you.ballots[b];
+function saveSheet() {
+  seq = Math.max(seq, seat.unsent?.seq || 0) + 1;
+  seat.unsent = { seq, sheet: structuredClone(sheet) };
+  saveSeat();
+  net.send({ type: 'sheet', ...seat.unsent });
+  drawStatus();
+}
 
 // ---------- joining ----------
 
@@ -97,7 +91,7 @@ function renderJoin({ code = '', name = '', message = '' } = {}) {
     h('form.panel', { onsubmit(e) {
       e.preventDefault();
       if (!nameInput.value.trim()) return nameInput.focus();
-      seat = { code: codeInput.value, id: randomId(), name: nameInput.value.trim(), outbox: {} };
+      seat = { code: codeInput.value, id: randomId(), name: nameInput.value.trim(), unsent: null };
       saveSeat();
       connect();
     } },
@@ -128,22 +122,17 @@ function renderConnecting() {
 function drawStatus() {
   const bar = document.getElementById('status');
   if (!bar) return;
-  const waiting = Object.keys(seat.outbox).length;
-  bar.textContent = status === 'open'
-    ? ''
-    : waiting
-      ? 'Reconnecting. Your rating is saved here and will send itself.'
-      : 'Reconnecting to the big screen…';
+  bar.textContent = status === 'open' ? '' : seat.unsent
+    ? 'Reconnecting. Your answers are saved here and will send themselves.'
+    : 'Reconnecting to the big screen…';
   bar.hidden = !bar.textContent;
-  document.querySelectorAll('.tabs button').forEach((b, i) => b.classList.toggle('rated', Boolean(ballotFor(i))));
 }
 
 function render() {
   const screens = {
-    lobby: () => message(`You’re in, ${view.you.name}`, 'The first root beer is on its way. Keep this page open.'),
-    tasting: rate,
-    lastcall: rate,
-    reveal: () => message('Look at the big screen', 'Ratings are locked and the reveal has started.'),
+    lobby: () => message(`You’re in, ${view.you.name}`, 'The tasting is about to start. Keep this page open.'),
+    tasting: matching,
+    reveal: () => message('Look at the big screen', 'Answers are locked and the reveal has started.'),
     done: finished,
   };
   app.replaceChildren(
@@ -155,90 +144,73 @@ function render() {
 
 const message = (title, text) => h('div.panel', null, h('h2', null, title), h('p.big', null, text));
 
-function rate() {
-  const tabs = view.current > 0
-    ? h('nav.tabs', { 'aria-label': 'Root beers' }, Array.from({ length: view.current + 1 }, (_, i) =>
-      h('button', { type: 'button', 'aria-label': `Root beer ${i + 1}`, 'aria-current': i === beer ? 'true' : null, onclick() {
-        beer = i;
-        editing = !ballotFor(i);
-        render();
-      } }, String(i + 1))))
-    : null;
-  return h('div.panel', null, tabs, editing ? ballotForm() : ballotSummary());
+function matching() {
+  const progress = h('p.progress', { role: 'status' });
+  const selects = Array.from({ length: view.cups }, (_, cup) =>
+    h('select', { 'aria-label': `Brand in cup ${cup + 1}`, onchange(e) {
+      const brand = e.target.value;
+      // Each brand is in one cup, so picking it here takes it away from anywhere else.
+      const other = brand ? sheet.matches.indexOf(brand) : -1;
+      if (other >= 0) sheet.matches[other] = '';
+      sheet.matches[cup] = brand;
+      saveSheet();
+      paint(other >= 0 && other !== cup ? `Moved ${brand} from cup ${other + 1}. ` : '');
+    } }));
+
+  function paint(note = '') {
+    selects.forEach((select, cup) => {
+      const mine = sheet.matches[cup];
+      select.replaceChildren(
+        h('option', { value: '' }, 'Pick a brand'),
+        ...view.brands.map((b) => {
+          const at = sheet.matches.indexOf(b);
+          return h('option', { value: b }, at >= 0 && at !== cup ? `${b} (now in cup ${at + 1})` : b);
+        }));
+      select.value = mine;
+      select.closest('li')?.classList.toggle('matched', Boolean(mine));
+    });
+    const left = sheet.matches.filter((m) => !m).length;
+    progress.textContent = note + (left
+      ? `${left} ${left === 1 ? 'cup' : 'cups'} left to match.`
+      : 'Every cup is matched. You can still change your answers until the reveal.');
+  }
+
+  const el = h('div.panel', null,
+    h('h2', null, 'What’s in each cup?'),
+    h('p', null, 'Your answers save as you pick them.'),
+    h('ol.sheet', null, selects.map((select, cup) =>
+      h('li', null, cap(cup + 1), h('div', null, select, view.rating ? ratingRow(cup) : null)))),
+    progress);
+  paint();
+  return el;
 }
 
-function ballotForm() {
-  const b = beer;
-  const start = drafts[b] || ballotFor(b) || {};
-  const draft = (drafts[b] = { scores: [...(start.scores || view.categories.map(() => 0))], guess: start.guess || '', note: start.note || '' });
-  const button = h('button.primary', null, ballotFor(b) ? 'Save changes' : 'Send rating');
-  const check = () => { button.disabled = draft.scores.some((s) => !s); };
-
-  const form = h('form', { onsubmit(e) {
-    e.preventDefault();
-    const ballot = { scores: draft.scores, guess: draft.guess, note: draft.note.trim() };
-    seat.outbox[b] = ballot;
-    saveSeat();
-    delete drafts[b];
-    net.send({ type: 'ballot', beer: b, ballot });
-    editing = false;
-    render();
-    scrollTo(0, 0);
-  } },
-  h('div.title', null, cap(b + 1), h('h2', null, `Root beer ${b + 1}`)),
-  view.categories.map((name, c) => {
-    const row = h('fieldset', null, h('legend', null, name));
-    const paint = () => row.querySelectorAll('label').forEach((l, i) => l.classList.toggle('full', i < draft.scores[c]));
-    row.append(h('div.mugs', null, Array.from({ length: MAX_SCORE }, (_, i) =>
-      h('label', null,
-        h('input', { type: 'radio', name: `c${c}`, checked: draft.scores[c] === i + 1, 'aria-label': `${i + 1} out of ${MAX_SCORE}`, onchange() {
-          draft.scores[c] = i + 1;
-          paint();
-          check();
-        } }),
-        mug()))));
-    paint();
-    return row;
-  }),
-  view.guessOptions.length ? [
-    h('label', { htmlFor: 'guess' }, 'Which root beer is it?'),
-    h('select', { id: 'guess', onchange: (e) => { draft.guess = e.target.value; } },
-      h('option', { value: '' }, 'No guess'),
-      view.guessOptions.map((o) => h('option', { value: o, selected: o === draft.guess }, o))),
-  ] : null,
-  h('label', { htmlFor: 'note' }, 'Tasting note (optional, shown at the reveal)'),
-  h('input', { id: 'note', type: 'text', maxLength: 80, value: draft.note, autocomplete: 'off', oninput: (e) => { draft.note = e.target.value; } }),
-  button);
-  check();
-  return form;
-}
-
-function ballotSummary() {
-  const ballot = ballotFor(beer);
-  return h('div', null,
-    h('div.title', null, cap(beer + 1, 'mint'), h('h2', null, `Root beer ${beer + 1} is rated`)),
-    h('dl.summary', null,
-      view.categories.map((c, i) => h('div', null, h('dt', null, c), h('dd', null, `${ballot.scores[i]} of ${MAX_SCORE}`))),
-      ballot.guess ? h('div', null, h('dt', null, 'Your guess'), h('dd', null, ballot.guess)) : null,
-      ballot.note ? h('div', null, h('dt', null, 'Note'), h('dd', null, ballot.note)) : null),
-    h('button.quiet', { type: 'button', onclick: () => { editing = true; render(); } }, 'Change rating'),
-    h('p', null, view.phase === 'lastcall' ? 'You can change any rating until the reveal starts.' : 'Watch the big screen for the next one.'));
+function ratingRow(cup) {
+  const row = h('div.mugs', { role: 'radiogroup', 'aria-label': `Rating for cup ${cup + 1}` });
+  const paint = () => row.querySelectorAll('label').forEach((l, i) => l.classList.toggle('full', i < sheet.ratings[cup]));
+  row.append(...Array.from({ length: MAX_RATING }, (_, i) =>
+    h('label', null,
+      h('input', { type: 'radio', name: `cup${cup}`, checked: sheet.ratings[cup] === i + 1, 'aria-label': `${i + 1} out of ${MAX_RATING}`, onchange() {
+        sheet.ratings[cup] = i + 1;
+        paint();
+        saveSheet();
+      } }),
+      mug())));
+  paint();
+  return row;
 }
 
 function finished() {
-  const mine = Object.entries(view.you.ballots).map(([b, ballot]) => ({
-    beer: Number(b), ...ballot, total: ballot.scores.reduce((x, y) => x + y, 0) / ballot.scores.length,
-  }));
-  const top = Math.max(...mine.map((m) => m.total));
-  const label = (b) => view.results.find((r) => r.beer === b)?.label;
-  const favorites = mine.filter((m) => m.total === top).map((m) => label(m.beer));
-  const right = view.answers ? mine.filter((m) => m.guess && m.guess === view.answers[m.beer]).length : null;
+  const { matches } = view.you;
+  const right = matches.filter((m, i) => m === view.answers[i]).length;
   return h('div.panel', null,
-    h('h2', null, 'Final results'),
-    h('ol.ranking', null, view.results.map((r) =>
-      h('li', null, h('span', null, ordinal(r.place)), cap(r.beer + 1, r.place === 1 ? 'cherry' : 'amber'), h('span.name', null, r.label), h('b', null, r.score.toFixed(2))))),
-    favorites.length ? h('p.big', null, `Your favorite: ${favorites.join(', ')}`) : null,
-    right === null || !mine.length ? null : h('p.big', null, `You named ${right} of ${mine.length} correctly.`),
+    h('h2', null, `${view.tied ? 'Tied for ' : ''}${ordinal(view.place)} place`),
+    h('p.big', null, `You matched ${right} of ${view.cups}.`),
+    h('ol.ranking', null, view.answers.map((brand, i) => {
+      const ok = matches[i] === brand;
+      return h('li', null, cap(i + 1, ok ? 'mint' : 'cherry'),
+        h('div', null, h('b', null, brand), h('p', null, ok ? 'You got it' : matches[i] ? `You said ${matches[i]}` : 'You left it blank')));
+    })),
     h('button.quiet', { type: 'button', onclick: () => leave() }, 'Join another game'));
 }
 

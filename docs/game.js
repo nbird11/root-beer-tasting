@@ -1,33 +1,36 @@
 // Game rules and scoring. No DOM and no network, so it can be tested with `node --test`.
 
-export const MAX_SCORE = 5;
-export const DEFAULT_CATEGORIES = ['Flavor', 'Creaminess', 'Fizz', 'Aftertaste'];
+export const MAX_RATING = 5;
+export const MIN_BEERS = 2;
 
 const clean = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 
-export function newGame({ title, beers, categories, guessing }, code, token) {
+/** Explains what is wrong with a list of brands, or returns null when it can be played. */
+export function checkBeers(names) {
+  const beers = names.map((n) => clean(n, 40));
+  if (beers.length < MIN_BEERS) return 'Add at least two root beers to match.';
+  const blank = beers.indexOf('');
+  if (blank >= 0) return `Name root beer ${blank + 1}, or remove it.`;
+  const repeat = beers.find((b, i) => beers.findIndex((other) => same(other, b)) !== i);
+  if (repeat) return `${repeat} is listed twice. Give each cup a different name.`;
+  return null;
+}
+
+export function newGame({ title, beers, rating }, code, token) {
   return {
     code,
     token,
     title: clean(title, 60) || 'Root Beer Tasting',
-    beers: beers.map((name) => clean(name, 40)),
-    categories: categories.map((c) => clean(c, 24)).filter(Boolean),
-    guessing: Boolean(guessing),
-    phase: 'lobby', // lobby -> tasting -> lastcall -> reveal -> done
-    current: 0,
-    revealed: 0,
-    players: [], // { id, name, ballots: { [beerIndex]: { scores, guess, note } } }
+    beers: beers.map((name) => clean(name, 40)), // cup number order: beers[0] is in cup 1
+    rating: Boolean(rating),
+    phase: 'lobby', // lobby -> tasting -> reveal -> done
+    revealed: 0, // cups revealed so far
+    players: [], // { id, name, matches: [brand or ''], ratings: [0 to 5, 0 is none] }
   };
 }
 
-export const beerLabel = (game, i) => game.beers[i] || `Root beer #${i + 1}`;
-
-// Guessing only works when every cup has a name to guess.
-export const canGuess = (game) =>
-  game.guessing && game.beers.length > 1 && game.beers.every(Boolean);
-
-export const guessOptions = (game) =>
-  canGuess(game) ? [...new Set(game.beers)].sort((a, b) => a.localeCompare(b)) : [];
+const blankSheet = (game) => ({ matches: game.beers.map(() => ''), ratings: game.beers.map(() => 0) });
 
 /**
  * Add a player, or return the existing one. Someone who lost their saved session can take
@@ -40,141 +43,55 @@ export function joinGame(game, { id, name }, isOnline = () => false) {
   const wanted = clean(name, 16);
   if (!wanted) return { error: 'Type your name to join.' };
 
-  const sameName = game.players.find((p) => p.name.toLowerCase() === wanted.toLowerCase());
+  const sameName = game.players.find((p) => same(p.name, wanted));
   if (sameName) {
     if (isOnline(sameName.id)) return { error: `${sameName.name} is already playing. Try another name.` };
     sameName.id = id;
     return { player: sameName };
   }
-  const player = { id, name: wanted, ballots: {} };
+  const player = { id, name: wanted, ...blankSheet(game) };
   game.players.push(player);
   return { player };
 }
 
-/** Record a ballot. Players can still change any root beer that has already been poured. */
-export function castBallot(game, playerId, beer, ballot) {
+/** Replace a player's answers. Each brand can be used once; a repeat is left blank. */
+export function saveSheet(game, playerId, sheet) {
   const player = game.players.find((p) => p.id === playerId);
-  if (!player || !['tasting', 'lastcall'].includes(game.phase)) return false;
-  if (!Number.isInteger(beer) || beer < 0 || beer > game.current) return false;
-
-  const scores = ballot?.scores;
-  const valid =
-    Array.isArray(scores) &&
-    scores.length === game.categories.length &&
-    scores.every((s) => Number.isInteger(s) && s >= 1 && s <= MAX_SCORE);
-  if (!valid) return false;
-
-  const guess = guessOptions(game).includes(ballot.guess) ? ballot.guess : '';
-  player.ballots[beer] = { scores: [...scores], guess, note: clean(ballot.note, 80) };
+  if (!player || game.phase !== 'tasting' || !Array.isArray(sheet?.matches)) return false;
+  const used = new Set();
+  player.matches = game.beers.map((_, i) => {
+    const brand = sheet.matches[i];
+    if (!game.beers.includes(brand) || used.has(brand)) return '';
+    used.add(brand);
+    return brand;
+  });
+  player.ratings = game.beers.map((_, i) => {
+    const n = game.rating ? sheet.ratings?.[i] : 0;
+    return Number.isInteger(n) && n >= 1 && n <= MAX_RATING ? n : 0;
+  });
   return true;
 }
 
-const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
-export const ballotScore = (ballot) => mean(ballot.scores);
+export const matchedCount = (player) => player.matches.filter(Boolean).length;
 
-/** Every root beer with at least one ballot, best first. Exact ties share a place. */
-export function results(game) {
-  const guessing = canGuess(game);
-  const rows = game.beers
-    .map((_, beer) => {
-      const votes = game.players.filter((p) => p.ballots[beer]).map((p) => ({ name: p.name, ...p.ballots[beer] }));
-      if (!votes.length) return null;
-      return {
-        beer,
-        label: beerLabel(game, beer),
-        votes: votes.length,
-        score: mean(votes.map(ballotScore)),
-        byCategory: game.categories.map((_, c) => mean(votes.map((v) => v.scores[c]))),
-        notes: votes.filter((v) => v.note).map((v) => ({ name: v.name, text: v.note })),
-        guessedBy: guessing ? votes.filter((v) => v.guess === game.beers[beer]).map((v) => v.name) : [],
-      };
-    })
-    .filter(Boolean)
-    .sort((a, b) => b.score - a.score || a.beer - b.beer);
-
-  rows.forEach((row, i) => {
-    const tied = i > 0 && Math.abs(rows[i - 1].score - row.score) < 1e-9;
-    row.place = tied ? rows[i - 1].place : i + 1;
-  });
-  return rows;
-}
-
-/** Reveal order: worst place first, with ties revealed together. */
-export function revealSteps(game) {
-  const steps = new Map();
-  for (const row of results(game)) {
-    if (!steps.has(row.place)) steps.set(row.place, []);
-    steps.get(row.place).push(row);
-  }
-  return [...steps.values()].reverse();
-}
-
-export function awards(game) {
-  const crowd = new Map(results(game).map((r) => [r.beer, r.score]));
-  const stats = game.players
-    .map((p) => {
-      const ballots = Object.entries(p.ballots).map(([beer, b]) => ({ beer: Number(beer), ...b }));
-      if (!ballots.length) return null;
-      return {
-        name: p.name,
-        right: ballots.filter((b) => b.guess && b.guess === game.beers[b.beer]).length,
-        average: mean(ballots.map(ballotScore)),
-        distance: mean(ballots.map((b) => Math.abs(ballotScore(b) - crowd.get(b.beer)))),
-      };
-    })
-    .filter(Boolean);
-
-  const list = [];
-  const winners = (key, pick) => {
-    const best = pick(...stats.map((s) => s[key]));
-    return { best, names: stats.filter((s) => Math.abs(s[key] - best) < 1e-9).map((s) => s.name) };
-  };
-  if (canGuess(game) && stats.length) {
-    const { best, names } = winners('right', Math.max);
-    if (best > 0) list.push({ title: 'Best guesser', names, detail: `${best} of ${crowd.size} named correctly` });
-  }
-  if (stats.length > 1) {
-    const taste = winners('distance', Math.min);
-    if (taste.names.length < stats.length)
-      list.push({ title: 'Speaks for the family', names: taste.names, detail: 'Closest to the average scores' });
-    const tough = winners('average', Math.min);
-    if (tough.names.length < stats.length)
-      list.push({ title: 'Toughest critic', names: tough.names, detail: `Gave ${tough.best.toFixed(1)} on average` });
-  }
-  return list;
-}
-
-/** What one phone may know. Names of the root beers stay on the host until the reveal is over. */
-export function playerView(game, playerId) {
-  const player = game.players.find((p) => p.id === playerId);
-  const view = {
-    type: 'state',
-    code: game.code,
-    title: game.title,
-    phase: game.phase,
-    current: game.current,
-    beerCount: game.beers.length,
-    categories: game.categories,
-    guessOptions: guessOptions(game),
-    you: { name: player.name, ballots: player.ballots },
-  };
-  if (game.phase === 'done') {
-    view.results = results(game).map(({ beer, label, place, score }) => ({ beer, label, place, score }));
-    if (canGuess(game)) view.answers = game.beers;
-  }
-  return view;
-}
-
-/** Rename or add root beers before the reveal. Guesses already made follow a corrected name. */
+/** Correct a brand, add a cup or drop the last ones. Answers follow a renamed brand. */
 export function editBeers(game, names) {
   const next = names.map((name) => clean(name, 40));
   const renamed = new Map();
   game.beers.forEach((old, i) => {
-    if (old && next[i] && next[i] !== old && !next.includes(old)) renamed.set(old, next[i]);
+    // If the old name is still on the list, cups were swapped and the answers already say what people meant.
+    if (next[i] && next[i] !== old && !next.includes(old)) renamed.set(old, next[i]);
   });
-  for (const player of game.players)
-    for (const ballot of Object.values(player.ballots))
-      if (renamed.has(ballot.guess)) ballot.guess = renamed.get(ballot.guess);
+  for (const player of game.players) {
+    const used = new Set();
+    player.matches = next.map((_, i) => {
+      const brand = renamed.get(player.matches[i]) ?? player.matches[i];
+      if (!next.includes(brand) || used.has(brand)) return '';
+      used.add(brand);
+      return brand;
+    });
+    player.ratings = next.map((_, i) => player.ratings[i] || 0);
+  }
   game.beers = next;
 }
 
@@ -186,19 +103,70 @@ export function advance(game) {
       game.phase = 'tasting';
       return true;
     case 'tasting':
-      if (game.current < game.beers.length - 1) game.current += 1;
-      else game.phase = 'lastcall';
-      return true;
-    case 'lastcall':
-      if (!results(game).length) return false;
+      game.phase = 'reveal';
       game.revealed = 1;
-      game.phase = revealSteps(game).length > 1 ? 'reveal' : 'done';
       return true;
     case 'reveal':
-      if (game.revealed < revealSteps(game).length) game.revealed += 1;
-      if (game.revealed >= revealSteps(game).length) game.phase = 'done';
+      if (game.revealed < game.beers.length) game.revealed += 1;
+      else game.phase = 'done';
       return true;
     default:
       return false;
   }
+}
+
+/** Who said what about one cup, most popular answer first. People who left it blank are not listed. */
+export function cupAnswers(game, cup) {
+  const groups = new Map();
+  for (const p of game.players) {
+    const brand = p.matches[cup];
+    if (brand) groups.set(brand, [...(groups.get(brand) || []), p.name]);
+  }
+  return [...groups]
+    .map(([brand, names]) => ({ brand, names, right: brand === game.beers[cup] }))
+    .sort((a, b) => b.right - a.right || b.names.length - a.names.length || a.brand.localeCompare(b.brand));
+}
+
+/** Tasters by number of correct matches. Ties share a place. */
+export function leaderboard(game) {
+  const rows = game.players
+    .map((p) => ({ id: p.id, name: p.name, right: p.matches.filter((m, i) => m === game.beers[i]).length }))
+    .sort((a, b) => b.right - a.right || a.name.localeCompare(b.name));
+  rows.forEach((row, i) => {
+    row.place = i > 0 && rows[i - 1].right === row.right ? rows[i - 1].place : i + 1;
+  });
+  return rows;
+}
+
+/** Best-rated root beers, or null when nobody rated anything. */
+export function favorite(game) {
+  const rated = game.beers
+    .map((brand, i) => {
+      const marks = game.players.map((p) => p.ratings[i]).filter(Boolean);
+      return marks.length ? { brand, score: marks.reduce((a, b) => a + b, 0) / marks.length } : null;
+    })
+    .filter(Boolean);
+  if (!game.rating || !rated.length) return null;
+  const score = Math.max(...rated.map((r) => r.score));
+  return { score, brands: rated.filter((r) => r.score === score).map((r) => r.brand) };
+}
+
+/** What one phone may know. Which brand is in which cup stays on the host until the reveal is over. */
+export function playerView(game, playerId) {
+  const player = game.players.find((p) => p.id === playerId);
+  const view = {
+    type: 'state',
+    title: game.title,
+    phase: game.phase,
+    cups: game.beers.length,
+    brands: [...game.beers].sort((a, b) => a.localeCompare(b)),
+    rating: game.rating,
+    you: { name: player.name, matches: player.matches, ratings: player.ratings },
+  };
+  if (game.phase === 'done') {
+    view.answers = game.beers;
+    view.place = leaderboard(game).find((r) => r.id === playerId).place;
+    view.tied = leaderboard(game).filter((r) => r.place === view.place).length > 1;
+  }
+  return view;
 }

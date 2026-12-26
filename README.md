@@ -1,19 +1,20 @@
 # Root Beer Tasting
 
 A Jackbox-style party game for a blind root beer tasting. A TV or laptop hosts the room, everyone
-rates numbered cups on their phone, and the big screen reveals the ranking from last place to first.
+matches the numbered cups to brands on their phone, and the big screen reveals who got the most right.
 
 It is a static site with no build step and no accounts.
 
 ## Play
 
-1. Open `host.html` on the TV or laptop, list the root beers in cup order and open the room.
+1. Open `host.html` on the TV or laptop, enter which brand is in each numbered cup and open the room.
+   This is the answer key, so do it while the tasters aren't looking.
 2. Everyone scans the QR code, or opens the site and types the room code.
-3. Pour a cup, wait for the ratings, then pour the next.
-4. After the last call, reveal the results one place at a time.
+3. Everyone tastes the cups and matches each number to a brand. Answers save as they go.
+4. Reveal the cups one at a time, then the winner.
 
 Keep the host page open. If it is refreshed or closed, open `host.html` again in the same browser
-and the game carries on. Phones reconnect by themselves and send any rating made while disconnected.
+and the game carries on. Phones reconnect by themselves and send any answers changed while disconnected.
 Open the host page in only one tab.
 
 ## Publish

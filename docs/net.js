@@ -1,7 +1,7 @@
 // Phone <-> host connections over WebRTC. PeerJS's free service only introduces the devices;
 // ratings then go straight to the host's screen.
 
-const PREFIX = 'rootbeer-tasting-v1-';
+const PREFIX = 'rootbeer-tasting-v2-';
 const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'; // no vowels, so codes never spell words
 const PING_MS = 4000;
 const DEAD_MS = 13000;
