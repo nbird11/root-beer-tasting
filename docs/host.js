@@ -1,5 +1,6 @@
 import * as rules from './game.js';
 import { Host, PROTOCOL, randomCode, randomId, signalParam } from './net.js';
+import { relayParam } from './relay.js';
 import { h, cap, playerCap, listNames, cupScreen, finalScreen, store, keepAwake } from './ui.js';
 import qrcode from './vendor/qrcode.mjs';
 
@@ -36,6 +37,7 @@ function openRoom() {
       return true;
     },
     onMessage: receive,
+    onResume: broadcast,
     onClose(link) {
       if (online.get(link.playerId) === link) {
         online.delete(link.playerId);
@@ -207,6 +209,7 @@ const joinUrl = () => {
   const url = new URL('./', location.href);
   url.search = '';
   if (signalParam) url.searchParams.set('signal', signalParam);
+  if (relayParam) url.searchParams.set('relay', relayParam);
   url.searchParams.set('room', game.code);
   return url.href;
 };

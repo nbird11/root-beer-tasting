@@ -27,10 +27,12 @@ In the repository's Settings, open Pages and choose "Deploy from a branch", `mai
 
 Phones talk straight to the host's browser over WebRTC, using [PeerJS](https://peerjs.com). PeerJS's
 free public service introduces the devices, so everyone needs internet access as well as the same
-Wi-Fi. Guest networks often block devices from reaching each other, so use the main one.
+Wi-Fi. If a network stops two devices from
+connecting directly, that phone's messages go through free
+public message brokers (EMQX, HiveMQ or Eclipse) instead, encrypted so they can't read them.
 
 To use your own [PeerServer](https://github.com/peers/peerjs-server), add `?signal=host:port` to the
-host page's address.
+host page's address. `?relay=wss://...` does the same for the backup MQTT brokers.
 
 ## Develop
 
@@ -39,5 +41,6 @@ host page's address.
 
 - `docs/game.js`: rules and scoring, with no DOM or network code
 - `docs/net.js`: connections, reconnecting and heartbeats
+- `docs/relay.js`: the encrypted backup route
 - `docs/host.js`, `docs/phone.js`: the two screens
-- `docs/vendor/`, `docs/fonts/`: PeerJS, qrcode-generator, Shrikhand and Figtree, with their licenses
+- `docs/vendor/`, `docs/fonts/`: PeerJS, MQTT.js, qrcode-generator, Shrikhand and Figtree, with their licenses

@@ -28,17 +28,15 @@ function connect() {
       status = s;
       if (s === 'open') problem = null;
       else if (s !== 'connecting') problem = s;
-      if (s === 'open') {
-        net.send({ type: 'join', id: seat.id, name: seat.name, protocol: PROTOCOL });
-        // Send anything changed while disconnected.
-        if (seat.unsent) net.send({ type: 'sheet', ...seat.unsent });
-      }
+      if (s === 'open') join();
       if (view) drawStatus();
       else renderConnecting();
     },
     onMessage: receive,
   });
 }
+
+const join = () => net.send({ type: 'join', id: seat.id, name: seat.name, protocol: PROTOCOL });
 
 function leave(message) {
   net?.stop();
@@ -71,6 +69,8 @@ function receive(msg) {
   view = msg;
   seat.name = msg.you.name;
   saveSeat();
+  // Send anything that hasn't reached the host yet.
+  if (seat.unsent) net.send({ type: 'sheet', ...seat.unsent });
   // The host's copy wins unless this phone has newer answers on the way.
   if (changed || !seat.unsent) sheet = structuredClone(seat.unsent?.sheet || { matches: msg.you.matches, ratings: msg.you.ratings });
   if (changed) render();
@@ -114,7 +114,7 @@ const PROBLEMS = {
   offline: 'This phone can’t reach the join service. Check its internet connection.',
   missing: () => `No game is open with the code ${seat.code}. Check the code, and ask the host to keep their game page open.`,
   asleep: 'The host isn’t answering. Ask them to unlock their device and go back to the game page.',
-  blocked: 'Found the host, but this network won’t let the two devices connect. Put both on the same Wi-Fi, not a guest network, and turn off any VPN.',
+  blocked: 'Found the host, but couldn’t connect to them. Turn off any VPN on both devices, or switch this phone between Wi-Fi and mobile data.',
   lost: 'Lost the connection to the host. Ask them to keep their game page open.',
 };
 const explain = () => {
