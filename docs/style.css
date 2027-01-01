@@ -176,14 +176,15 @@ dialog h2 { margin-bottom: 0.5rem; }
 .shelf { display: flex; flex-wrap: wrap; gap: 0.7rem 2rem; padding-top: 1.1rem; border-top: 3px solid var(--line); }
 .shelf li { display: flex; align-items: center; gap: 0.55rem; }
 
-.confetti { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+/* Fixed to the screen, so caps fall out of view even when the ranking is long enough to scroll. */
+.confetti { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
 .confetti i { position: absolute; top: -5rem; animation: fall 3.4s ease-in both; }
 .confetti .cap { --size: inherit; width: 100%; height: 100%; }
 .confetti i { width: var(--size); height: var(--size); }
 .settled .confetti { display: none; }
 .settled .enter { animation: none; }
 @keyframes rise { from { opacity: 0; transform: translateY(3rem) scale(0.94); } }
-@keyframes fall { to { transform: translateY(115vh) rotate(540deg); } }
+@keyframes fall { to { transform: translateY(calc(100vh + 10rem)) rotate(540deg); visibility: hidden; } }
 
 /* ---------- phone ---------- */
 .phone main { max-width: 34rem; margin: 0 auto; padding-bottom: max(2rem, env(safe-area-inset-bottom)); }
